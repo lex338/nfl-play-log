@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<title>32-Team NFL Play Log Widget</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #111827; color: #fff; display: flex; flex-direction: column; align-items: center; padding: 16px; margin: 0; }
+  .widget-box { width: 500px; background: #1f2937; border: 2px solid #374151; border-radius: 12px; padding: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+
+  .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding-bottom: 10px; margin-bottom: 12px; gap: 8px; }
+  .title { flex: 1; min-width: 140px; font-size: 15px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; color: #facc15; }
+  .header-right { display: flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+  .count-badge { font-size: 12px; font-weight: 700; padding: 4px 8px; border-radius: 6px; background: #374151; color: #e5e7eb; }
+  .btn-share { background: #2563eb; color: #fff; font-size: 11px; font-weight: 800; padding: 5px 9px; border-radius: 6px; border: none; cursor: pointer; text-transform: uppercase; letter-spacing: 0.5px; }
+  .btn-share:hover { background: #1d4ed8; }
+  .share-dialog { width: min(520px, calc(100vw - 32px)); border: 1px solid #4b5563; border-radius: 10px; padding: 18px; background: #1f2937; color: #fff; }
+  .share-dialog::backdrop { background: rgba(0,0,0,.7); }
+  .share-dialog h2 { margin: 0 0 8px; font-size: 16px; }
+  .share-dialog p { color: #cbd5e1; font-size: 13px; line-height: 1.5; }
+  .share-dialog input { width: 100%; margin: 4px 0 10px; }
+  .share-dialog .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .share-dialog .dialog-actions button { background: #374151; color: #fff; }
+  .share-dialog .dialog-actions .btn-copy { background: #2563eb; }
+
+  /* Matchup Team Selectors */
+  .matchup-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .team-picker-wrap { display: flex; flex-direction: column; gap: 3px; }
+  .picker-label { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #9ca3af; letter-spacing: 0.8px; }
+
+  /* Total Yards Scoreboard */
+  .yards-board { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .team-yard-card { background: #111827; border-radius: 8px; padding: 10px 12px; text-align: center; border-top: 4px solid #0080C6; transition: border-color 0.25s ease; }
+  .team-yard-name { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #d1d5db; }
+  .team-yard-total { font-size: 24px; font-weight: 900; color: #facc15; margin-top: 2px; transition: color 0.25s ease; }
+  .team-yard-sub { font-size: 11px; color: #9ca3af; font-weight: 600; }
+
+  /* Entry Form */
+  .entry-form { display: flex; flex-direction: column; gap: 8px; background: #111827; padding: 12px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #374151; }
+  .form-row { display: flex; gap: 8px; }
+  select, input { background: #1f2937; color: #fff; border: 1px solid #4b5563; border-radius: 6px; padding: 7px 10px; font-size: 13px; font-weight: 600; }
+  select { cursor: pointer; }
+  .active-team-select { width: 185px; }
+  .type-select { flex: 1; }
+  .yds-input { width: 78px; text-align: center; }
+  .note-input { flex: 1; }
+  .btn-row { display: flex; gap: 8px; margin-top: 2px; }
+  button { padding: 8px 12px; border-radius: 6px; border: none; font-weight: 700; font-size: 13px; cursor: pointer; }
+  .btn-add { flex: 1; background: #2563eb; color: #fff; }
+  .btn-add:hover { background: #1d4ed8; }
+  .btn-undo { background: #4b5563; color: #fff; }
+  .btn-undo:hover { background: #374151; }
+  .btn-clear { background: #dc2626; color: #fff; }
+  .btn-clear:hover { background: #b91c1c; }
+  /* Log Feed */
+  .log-list { height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+  .log-list::-webkit-scrollbar { width: 6px; }
+  .log-list::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+  .log-item { background: #111827; padding: 8px 12px; border-radius: 6px; border-left: 4px solid #3b82f6; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+  .log-item.td { border-left-color: #facc15 !important; background: rgba(250, 204, 21, 0.12); }
+  .log-item.turnover { border-left-color: #ef4444 !important; background: rgba(239, 68, 68, 0.12); }
+  .play-num { color: #9ca3af; font-weight: 700; margin-right: 6px; }
+  .team-tag { font-weight: 800; margin-right: 6px; }
+  .yds-badge { font-size: 12px; font-weight: 800; padding: 3px 8px; border-radius: 5px; background: #1f2937; color: #e5e7eb; white-space: nowrap; }
+  .log-item.td .yds-badge { background: #facc15; color: #111827; }
+  .log-item.turnover .yds-badge { background: #dc2626; color: #fff; }
+  .empty-msg { color: #6b7280; font-style: italic; text-align: center; margin-top: 90px; font-size: 13px; }
+  body.report-view { padding: 24px 12px; }
+  body.report-view .widget-box { width: min(800px, 100%); }
+  body.report-view .matchup-bar, body.report-view .entry-form { display: none; }
+  body.report-view .btn-share { display: none; }
+  body.report-view .log-list { height: auto; max-height: none; overflow: visible; }
+  body.report-view .empty-msg { margin: 24px 0; color: #cbd5e1; }
+</style>
+</head>
+<body>
+
+<div class="widget-box">
+  <div class="header">
+    <span class="title" id="widgetTitle">ARI @ ARI Play Log</span>
+    <div class="header-right">
+      <span class="count-badge" id="playCount">0 Plays</span>
+      <button class="btn-share" id="btnShare" title="Create a read-only link to this completed log">Share Completed Log</button>
+    </div>
+  </div>
+
+  <!-- 32-Team Away & Home Matchup Selectors -->
+  <div class="matchup-bar">
+    <div class="team-picker-wrap">
+      <span class="picker-label">Away Team (32 NFL)</span>
+      <select id="awayTeamSelect"><option value="ARI">Arizona Cardinals</option><option value="ATL">Atlanta Falcons</option><option value="BAL">Baltimore Ravens</option><option value="BUF">Buffalo Bills</option><option value="CAR">Carolina Panthers</option><option value="CHI">Chicago Bears</option><option value="CIN">Cincinnati Bengals</option><option value="CLE">Cleveland Browns</option><option value="DAL">Dallas Cowboys</option><option value="DEN">Denver Broncos</option><option value="DET">Detroit Lions</option><option value="GB">Green Bay Packers</option><option value="HOU">Houston Texans</option><option value="IND">Indianapolis Colts</option><option value="JAX">Jacksonville Jaguars</option><option value="KC">Kansas City Chiefs</option><option value="LV">Las Vegas Raiders</option><option value="LAC">Los Angeles Chargers</option><option value="LAR">Los Angeles Rams</option><option value="MIA">Miami Dolphins</option><option value="MIN">Minnesota Vikings</option><option value="NE">New England Patriots</option><option value="NO">New Orleans Saints</option><option value="NYG">New York Giants</option><option value="NYJ">New York Jets</option><option value="PHI">Philadelphia Eagles</option><option value="PIT">Pittsburgh Steelers</option><option value="SF">San Francisco 49ers</option><option value="SEA">Seattle Seahawks</option><option value="TB">Tampa Bay Buccaneers</option><option value="TEN">Tennessee Titans</option><option value="WAS">Washington Commanders</option></select>
+    </div>
+    <div class="team-picker-wrap">
+      <span class="picker-label">Home Team (32 NFL)</span>
+      <select id="homeTeamSelect"><option value="ARI">Arizona Cardinals</option><option value="ATL">Atlanta Falcons</option><option value="BAL">Baltimore Ravens</option><option value="BUF">Buffalo Bills</option><option value="CAR">Carolina Panthers</option><option value="CHI">Chicago Bears</option><option value="CIN">Cincinnati Bengals</option><option value="CLE">Cleveland Browns</option><option value="DAL">Dallas Cowboys</option><option value="DEN">Denver Broncos</option><option value="DET">Detroit Lions</option><option value="GB">Green Bay Packers</option><option value="HOU">Houston Texans</option><option value="IND">Indianapolis Colts</option><option value="JAX">Jacksonville Jaguars</option><option value="KC">Kansas City Chiefs</option><option value="LV">Las Vegas Raiders</option><option value="LAC">Los Angeles Chargers</option><option value="LAR">Los Angeles Rams</option><option value="MIA">Miami Dolphins</option><option value="MIN">Minnesota Vikings</option><option value="NE">New England Patriots</option><option value="NO">New Orleans Saints</option><option value="NYG">New York Giants</option><option value="NYJ">New York Jets</option><option value="PHI">Philadelphia Eagles</option><option value="PIT">Pittsburgh Steelers</option><option value="SF">San Francisco 49ers</option><option value="SEA">Seattle Seahawks</option><option value="TB">Tampa Bay Buccaneers</option><option value="TEN">Tennessee Titans</option><option value="WAS">Washington Commanders</option></select>
+    </div>
+  </div>
+  <!-- Total Yards Scoreboard -->
+  <div class="yards-board">
+    <div class="team-yard-card" id="awayCard" style="border-top-color: rgb(151, 35, 63);">
+      <div class="team-yard-name" id="awayCardName">Arizona Cardinals</div>
+      <div class="team-yard-total" id="awayYards" style="color: rgb(255, 182, 18);">0 YDS</div>
+      <div class="team-yard-sub" id="awayPlays">0 Plays</div>
+    </div>
+    <div class="team-yard-card" id="homeCard" style="border-top-color: rgb(151, 35, 63);">
+      <div class="team-yard-name" id="homeCardName">Arizona Cardinals</div>
+      <div class="team-yard-total" id="homeYards" style="color: rgb(255, 182, 18);">0 YDS</div>
+      <div class="team-yard-sub" id="homePlays">0 Plays</div>
+    </div>
+  </div>
+
+  <!-- Play Entry Form -->
+  <div class="entry-form">
+    <div class="form-row">
+      <select id="activeSideSelect" class="active-team-select">
+        <option value="away" id="optAwaySide">Arizona Cardinals (Away)</option>
+        <option value="home" id="optHomeSide" selected="">Arizona Cardinals (Home)</option>
+      </select>
+      <select id="typeSelect" class="type-select">
+        <option value="Pass">Pass</option>
+        <option value="Run">Run</option>
+        <option value="Incomplete">Incomplete</option>
+        <option value="Sack">Sack</option>
+        <option value="Penalty">Penalty</option>
+        <option value="Punt">Punt</option>
+        <option value="Field Goal">Field Goal</option>
+        <option value="Touchdown">Touchdown</option>
+        <option value="Turnover">Turnover</option>
+      </select>
+      <input type="number" id="ydsInput" class="yds-input" placeholder="Yds" value="0">
+    </div>
+    <div class="form-row">
+      <input type="text" id="noteInput" class="note-input" maxlength="1000" placeholder="Optional play note (e.g., 1st &amp; 10, pass right)">
+    </div>
+    <div class="btn-row">
+      <button class="btn-add" id="btnAdd">+ Log Play</button>
+      <button class="btn-undo" id="btnUndo" title="Remove last play">Undo</button>
+      <button class="btn-clear" id="btnClear">Reset Log</button>
+    </div>
+  </div>
+
+  <div class="log-list" id="logList">
+    <div class="empty-msg">No plays logged yet.</div>
+  </div>
+</div>
+<dialog id="shareDialog" class="share-dialog" aria-labelledby="shareDialogTitle">
+  <h2 id="shareDialogTitle">Share completed log</h2>
+  <p id="shareHelp"></p>
+  <input id="shareUrl" type="text" readonly aria-label="Completed log share link">
+  <div class="dialog-actions">
+    <button class="btn-copy" id="btnCopyShare">Copy link</button>
+    <button id="btnCloseShare">Close</button>
+  </div>
+</dialog>
+<script>
+  const NFL_TEAMS = {
+    ARI: { name: 'Arizona Cardinals', primary: '#97233F', text: '#FFB612' },
+    ATL: { name: 'Atlanta Falcons', primary: '#A71930', text: '#f87171' },
+    BAL: { name: 'Baltimore Ravens', primary: '#241773', text: '#c084fc' },
+    BUF: { name: 'Buffalo Bills', primary: '#00338D', text: '#60a5fa' },
+    CAR: { name: 'Carolina Panthers', primary: '#0085CA', text: '#38bdf8' },
+    CHI: { name: 'Chicago Bears', primary: '#C83803', text: '#fb923c' },
+    CIN: { name: 'Cincinnati Bengals', primary: '#FB4F14', text: '#fb923c' },
+    CLE: { name: 'Cleveland Browns', primary: '#FF3C00', text: '#fb923c' },
+    DAL: { name: 'Dallas Cowboys', primary: '#003594', text: '#93c5fd' },
+    DEN: { name: 'Denver Broncos', primary: '#FB4F14', text: '#fb923c' },
+    DET: { name: 'Detroit Lions', primary: '#0076B6', text: '#38bdf8' },
+    GB:  { name: 'Green Bay Packers', primary: '#203731', text: '#FFB612' },
+    HOU: { name: 'Houston Texans', primary: '#A71930', text: '#f87171' },
+    IND: { name: 'Indianapolis Colts', primary: '#002C5F', text: '#60a5fa' },
+    JAX: { name: 'Jacksonville Jaguars', primary: '#006778', text: '#D7A22A' },
+    KC:  { name: 'Kansas City Chiefs', primary: '#E31837', text: '#FFB81C' },
+    LV:  { name: 'Las Vegas Raiders', primary: '#A5ACAF', text: '#e5e7eb' },
+    LAC: { name: 'Los Angeles Chargers', primary: '#0080C6', text: '#FFC20E' },
+    LAR: { name: 'Los Angeles Rams', primary: '#003594', text: '#FFA300' },
+    MIA: { name: 'Miami Dolphins', primary: '#008E97', text: '#FC4C02' },
+    MIN: { name: 'Minnesota Vikings', primary: '#4F2683', text: '#FFC62F' },
+    NE:  { name: 'New England Patriots', primary: '#002244', text: '#f87171' },
+    NO:  { name: 'New Orleans Saints', primary: '#D3BC8D', text: '#D3BC8D' },
+    NYG: { name: 'New York Giants', primary: '#0B2265', text: '#60a5fa' },
+    NYJ: { name: 'New York Jets', primary: '#125740', text: '#4ade80' },
+    PHI: { name: 'Philadelphia Eagles', primary: '#004C54', text: '#2dd4bf' },
+    PIT: { name: 'Pittsburgh Steelers', primary: '#FFB612', text: '#FFB612' },
+    SF:  { name: 'San Francisco 49ers', primary: '#AA0000', text: '#B3995D' },
+    SEA: { name: 'Seattle Seahawks', primary: '#002244', text: '#69BE28' },
+    TB:  { name: 'Tampa Bay Buccaneers', primary: '#D50A0A', text: '#FF7900' },
+    TEN: { name: 'Tennessee Titans', primary: '#4B92DB', text: '#7dd3fc' },
+    WAS: { name: 'Washington Commanders', primary: '#5A1414', text: '#FFB612' }
+  };
+
+  let awayCode = 'MIN';
+  let homeCode = 'LAC';
+  let historyStack = [];
+  const PLAY_TYPES = ['Pass', 'Run', 'Incomplete', 'Sack', 'Penalty', 'Punt', 'Field Goal', 'Touchdown', 'Turnover'];
+  const NON_YARD_TYPES = ['Punt', 'Field Goal', 'Penalty', 'Turnover'];
+  const SCRIMMAGE_TYPES = ['Pass', 'Run', 'Incomplete', 'Sack', 'Touchdown'];
+
+  const awaySelect = document.getElementById('awayTeamSelect');
+  const homeSelect = document.getElementById('homeTeamSelect');
+
+  Object.keys(NFL_TEAMS).forEach(code => {
+    awaySelect.add(new Option(NFL_TEAMS[code].name, code));
+    homeSelect.add(new Option(NFL_TEAMS[code].name, code));
+  });
+  awaySelect.value = awayCode;
+  homeSelect.value = homeCode;
+
+  function applyMatchupThemes() {
+    awayCode = awaySelect.value;
+    homeCode = homeSelect.value;
+    const awayTeam = NFL_TEAMS[awayCode];
+    const homeTeam = NFL_TEAMS[homeCode];
+
+    document.getElementById('widgetTitle').innerText = `${awayCode} @ ${homeCode} Play Log`;
+
+    document.getElementById('awayCard').style.borderTopColor = awayTeam.primary;
+    document.getElementById('awayCardName').innerText = awayTeam.name;
+    document.getElementById('awayYards').style.color = awayTeam.text;
+
+    document.getElementById('homeCard').style.borderTopColor = homeTeam.primary;
+    document.getElementById('homeCardName').innerText = homeTeam.name;
+    document.getElementById('homeYards').style.color = homeTeam.text;
+
+    document.getElementById('optAwaySide').innerText = `${awayTeam.name} (Away)`;
+    document.getElementById('optHomeSide').innerText = `${homeTeam.name} (Home)`;
+  }
+
+  awaySelect.addEventListener('change', applyMatchupThemes);
+  homeSelect.addEventListener('change', applyMatchupThemes);
+  const logList = document.getElementById('logList');
+  const playCountBadge = document.getElementById('playCount');
+  const typeSelect = document.getElementById('typeSelect');
+  const ydsInput = document.getElementById('ydsInput');
+  const noteInput = document.getElementById('noteInput');
+
+  function makePlayRecord(side, code, type, rawYds, note) {
+    return {
+      side,
+      code,
+      type,
+      rawYds,
+      note,
+      countedYards: (type === 'Incomplete' || NON_YARD_TYPES.includes(type)) ? 0 : rawYds,
+      isScrimmagePlay: SCRIMMAGE_TYPES.includes(type)
+    };
+  }
+
+  function createPlayElement(play, playNum) {
+    const team = NFL_TEAMS[play.code];
+    const item = document.createElement('div');
+    item.className = 'log-item' + (play.type === 'Touchdown' ? ' td' : play.type === 'Turnover' ? ' turnover' : '');
+    item.style.borderLeftColor = team.primary;
+
+    const description = document.createElement('div');
+    const number = document.createElement('span');
+    number.className = 'play-num';
+    number.textContent = '#' + playNum;
+    const teamTag = document.createElement('span');
+    teamTag.className = 'team-tag';
+    teamTag.style.color = team.text;
+    teamTag.textContent = '[' + play.code + ']';
+    const detail = document.createElement('span');
+    detail.textContent = play.note ? play.type + ' — ' + play.note : play.type;
+    description.append(number, teamTag, detail);
+
+    const badge = document.createElement('span');
+    badge.className = 'yds-badge';
+    badge.textContent = play.type === 'Incomplete' ? '0 YDS'
+      : play.type === 'Touchdown' ? 'TD (' + (play.rawYds >= 0 ? '+' + play.rawYds : play.rawYds) + ')'
+      : play.type === 'Turnover' ? 'TURNOVER'
+      : (play.rawYds > 0 ? '+' + play.rawYds : play.rawYds) + ' YDS';
+    item.append(description, badge);
+    return item;
+  }
+
+  function renderLog() {
+    logList.textContent = '';
+    if (historyStack.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-msg';
+      empty.textContent = 'No plays logged yet.';
+      logList.appendChild(empty);
+      return;
+    }
+    historyStack.forEach((play, index) => logList.prepend(createPlayElement(play, index + 1)));
+  }
+
+  typeSelect.addEventListener('change', () => {
+    if (typeSelect.value === 'Incomplete') ydsInput.value = 0;
+  });
+
+  function updateStats() {
+    let awayYds = 0, awayCount = 0;
+    let homeYds = 0, homeCount = 0;
+
+    historyStack.forEach(p => {
+      if (p.side === 'away') {
+        awayYds += p.countedYards;
+        if (p.isScrimmagePlay) awayCount++;
+      } else {
+        homeYds += p.countedYards;
+        if (p.isScrimmagePlay) homeCount++;
+      }
+    });
+
+    document.getElementById('awayYards').innerText = awayYds + ' YDS';
+    document.getElementById('awayPlays').innerText = awayCount + (awayCount === 1 ? ' Play' : ' Plays');
+    document.getElementById('homeYards').innerText = homeYds + ' YDS';
+    document.getElementById('homePlays').innerText = homeCount + (homeCount === 1 ? ' Play' : ' Plays');
+
+    const total = historyStack.length;
+    playCountBadge.innerText = total + (total === 1 ? ' Play' : ' Plays');
+    if (total === 0) {
+      logList.innerHTML = '<div class="empty-msg">No plays logged yet.</div>';
+    }
+  }
+
+  function encodeReport() {
+    const payload = [1, awayCode, homeCode, historyStack.map(play => [
+      play.side === 'away' ? 0 : 1,
+      play.code,
+      play.type,
+      play.rawYds,
+      play.note
+    ])];
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function decodeReport() {
+    const encoded = location.hash.slice('#report='.length);
+    if (!encoded || encoded.length > 100000) throw new Error('Report data is missing or too large.');
+    const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    if (!Array.isArray(payload) || payload.length !== 4 || payload[0] !== 1 ||
+        !Object.prototype.hasOwnProperty.call(NFL_TEAMS, payload[1]) ||
+        !Object.prototype.hasOwnProperty.call(NFL_TEAMS, payload[2]) ||
+        !Array.isArray(payload[3]) || payload[3].length > 1000) {
+      throw new Error('Report data has an unsupported format.');
+    }
+
+    const plays = payload[3].map(entry => {
+      if (!Array.isArray(entry) || entry.length !== 5 ||
+          (entry[0] !== 0 && entry[0] !== 1) ||
+          !Object.prototype.hasOwnProperty.call(NFL_TEAMS, entry[1]) ||
+          !PLAY_TYPES.includes(entry[2]) ||
+          !Number.isSafeInteger(entry[3]) || Math.abs(entry[3]) > 100000 ||
+          typeof entry[4] !== 'string' || entry[4].length > 1000) {
+        throw new Error('A play in this report is invalid.');
+      }
+      const side = entry[0] === 0 ? 'away' : 'home';
+      return makePlayRecord(side, entry[1], entry[2], entry[3], entry[4]);
+    });
+    return { away: payload[1], home: payload[2], plays };
+  }
+
+  function openShareDialog() {
+    const help = document.getElementById('shareHelp');
+    const input = document.getElementById('shareUrl');
+    const copyButton = document.getElementById('btnCopyShare');
+    input.value = '';
+    input.hidden = true;
+    copyButton.disabled = true;
+
+    if (historyStack.length === 0) {
+      help.textContent = 'Log at least one play before sharing a completed game.';
+    } else if (location.protocol !== 'https:' ||
+               ['localhost', '127.0.0.1', '::1'].includes(location.hostname)) {
+      help.textContent = 'This page is local-only. Publish play-log.html on a public HTTPS static host, open that hosted page, then create the share link here.';
+    } else {
+      const url = new URL(location.href);
+      url.search = '';
+      url.hash = 'report=' + encodeReport();
+      if (url.href.length > 16000) {
+        help.textContent = 'This report is too large for a reliable share link. Try removing long notes or sharing fewer plays.';
+      } else {
+        input.value = url.href;
+        input.hidden = false;
+        copyButton.disabled = false;
+        help.textContent = 'This read-only link contains a snapshot of the completed game. Anyone with the link can view it.';
+      }
+    }
+    document.getElementById('shareDialog').showModal();
+  }
+
+  async function copyShareLink() {
+    const input = document.getElementById('shareUrl');
+    if (!input.value) return;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      document.getElementById('shareHelp').textContent = 'Link copied. Share it with your viewers.';
+    } catch (error) {
+      input.focus();
+      input.select();
+      if (!document.execCommand('copy')) {
+        document.getElementById('shareHelp').textContent = 'Copy was blocked. Select the link and copy it manually.';
+        return;
+      }
+      document.getElementById('shareHelp').textContent = 'Link copied. Share it with your viewers.';
+    }
+  }
+
+  function initializeReportView() {
+    if (!location.hash.startsWith('#report=')) {
+      applyMatchupThemes();
+      return;
+    }
+    document.body.classList.add('report-view');
+    try {
+      const report = decodeReport();
+      awayCode = report.away;
+      homeCode = report.home;
+      awaySelect.value = awayCode;
+      homeSelect.value = homeCode;
+      historyStack = report.plays;
+      applyMatchupThemes();
+      renderLog();
+      updateStats();
+      document.title = NFL_TEAMS[awayCode].name + ' @ ' + NFL_TEAMS[homeCode].name + ' Play Log';
+    } catch (error) {
+      console.error('Could not load shared play report.', error);
+      document.getElementById('widgetTitle').textContent = 'Play Log Unavailable';
+      playCountBadge.textContent = 'Invalid report';
+      logList.textContent = 'This report link is invalid or damaged.';
+    }
+  }
+
+  function addPlay() {
+    const side = document.getElementById('activeSideSelect').value;
+    const code = side === 'away' ? awayCode : homeCode;
+    const type = typeSelect.value;
+    const rawYds = parseInt(ydsInput.value, 10) || 0;
+    const note = noteInput.value.trim();
+
+    const playNum = historyStack.length + 1;
+    const play = makePlayRecord(side, code, type, rawYds, note);
+    historyStack.push(play);
+    logList.prepend(createPlayElement(play, playNum));
+    noteInput.value = '';
+    updateStats();
+  }
+
+  document.getElementById('btnAdd').onclick = addPlay;
+
+  noteInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addPlay();
+  });
+
+  document.getElementById('btnUndo').onclick = () => {
+    if (historyStack.length > 0 && logList.firstChild) {
+      historyStack.pop();
+      logList.removeChild(logList.firstChild);
+      updateStats();
+    }
+  };
+
+  document.getElementById('btnClear').onclick = () => {
+    historyStack = [];
+    updateStats();
+  };
+
+  document.getElementById('btnShare').addEventListener('click', openShareDialog);
+  document.getElementById('btnCopyShare').addEventListener('click', copyShareLink);
+  document.getElementById('btnCloseShare').addEventListener('click', () => {
+    document.getElementById('shareDialog').close();
+  });
+
+  initializeReportView();
+</script>
+
+
+
+</body></html>
