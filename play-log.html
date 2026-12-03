@@ -930,7 +930,11 @@
     updateStats();
   });
 
-  function encodeReport() {
+  const MAX_REPORT_BYTES = 2 * 1024 * 1024;
+  let shareRequestId = 0;
+
+  async function encodeReport() {
+    if (historyStack.length > 1000) throw new Error('This report has more than 1,000 plays.');
     const plays = historyStack.map(play => [
       play.side === 'away' ? 0 : 1,
       play.code,
@@ -940,18 +944,46 @@
       play.quarter
     ]);
     const payload = [4, awayCode, homeCode, plays, scoreAdjustments, gameFinal ? 1 : 0, quarterSelect.value];
-    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    let bytes = new TextEncoder().encode(JSON.stringify(payload));
+    if (bytes.length > MAX_REPORT_BYTES) throw new Error('This report contains too much data.');
+    const compressed = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+    if (compressed) {
+      const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
     let binary = '';
     bytes.forEach(byte => { binary += String.fromCharCode(byte); });
-    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    return { encoded: (compressed ? 'z.' : '') + encoded, compressed };
   }
 
-  function decodeReport() {
-    const encoded = location.hash.slice('#report='.length);
+  async function decodeReport() {
+    let encoded = location.hash.slice('#report='.length);
     if (!encoded || encoded.length > 100000) throw new Error('Report data is missing or too large.');
+    const compressed = encoded.startsWith('z.');
+    if (compressed) encoded = encoded.slice(2);
     const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
     const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
-    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    let bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    if (compressed) {
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('Your browser cannot open compressed reports. Please update your browser.');
+      }
+      const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_REPORT_BYTES) {
+          await reader.cancel();
+          throw new Error('Report data is too large.');
+        }
+        chunks.push(value);
+      }
+      bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    }
     const payload = JSON.parse(new TextDecoder().decode(bytes));
     if (!Array.isArray(payload) || ![1, 2, 3, 4].includes(payload[0]) ||
         (payload[0] === 4 ? payload.length !== 7 :
@@ -988,34 +1020,44 @@
     };
   }
 
-  function openShareDialog() {
+  async function openShareDialog() {
     const help = document.getElementById('shareHelp');
     const input = document.getElementById('shareUrl');
     const copyButton = document.getElementById('btnCopyShare');
+    const requestId = ++shareRequestId;
     const usePublicPage = location.protocol === 'file:' ||
       ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
     input.value = '';
     input.hidden = true;
     copyButton.disabled = true;
+    document.getElementById('shareDialog').showModal();
 
     if (historyStack.length === 0) {
       help.textContent = 'Log at least one play before sharing a completed game.';
     } else if (!usePublicPage && location.protocol !== 'https:') {
       help.textContent = 'Open the downloaded play-log file or a public HTTPS copy to create a share link.';
     } else {
-      const url = new URL(usePublicPage ? PUBLIC_REPORT_PAGE : location.href);
-      url.search = '';
-      url.hash = 'report=' + encodeReport();
-      if (url.href.length > 16000) {
-        help.textContent = 'This report is too large for a reliable share link. Try removing long notes or sharing fewer plays.';
-      } else {
-        input.value = url.href;
-        input.hidden = false;
-        copyButton.disabled = false;
-        help.textContent = 'This read-only link contains a snapshot of the completed game. Anyone with the link can view it. The published play-log page must be up to date.';
+      help.textContent = 'Preparing share link...';
+      try {
+        const report = await encodeReport();
+        if (requestId !== shareRequestId) return;
+        const url = new URL(usePublicPage ? PUBLIC_REPORT_PAGE : location.href);
+        url.search = '';
+        url.hash = 'report=' + report.encoded;
+        if (url.href.length > 16000) {
+          help.textContent = 'This report is too large for a reliable share link. Try removing long notes or sharing fewer plays.';
+        } else {
+          input.value = url.href;
+          input.hidden = false;
+          copyButton.disabled = false;
+          help.textContent = 'This read-only link contains a snapshot of the completed game. Anyone with the link can view it. The published play-log page must be up to date.' +
+            (report.compressed ? '' : ' Your browser does not support compression, so the link is longer.');
+        }
+      } catch (error) {
+        console.error('Could not create shared play report.', error);
+        if (requestId === shareRequestId) help.textContent = 'Could not create the share link: ' + error.message;
       }
     }
-    document.getElementById('shareDialog').showModal();
   }
 
   async function copyShareLink() {
@@ -1035,14 +1077,14 @@
     }
   }
 
-  function initializeReportView() {
+  async function initializeReportView() {
     if (!location.hash.startsWith('#report=')) {
       applyMatchupThemes();
       return;
     }
     document.body.classList.add('report-view');
     try {
-      const report = decodeReport();
+      const report = await decodeReport();
       awayCode = report.away;
       homeCode = report.home;
       awaySelect.value = awayCode;
@@ -1059,7 +1101,9 @@
       console.error('Could not load shared play report.', error);
       document.getElementById('widgetTitle').textContent = 'Play Log Unavailable';
       playCountBadge.textContent = 'Invalid report';
-      logList.textContent = 'This report link is invalid or damaged.';
+      logList.textContent = error.message.includes('browser cannot open')
+        ? error.message
+        : 'This report link is invalid or damaged.';
     }
   }
 
@@ -1155,11 +1199,13 @@
   document.getElementById('btnCloseShare').addEventListener('click', () => {
     document.getElementById('shareDialog').close();
   });
+  document.getElementById('shareDialog').addEventListener('close', () => { shareRequestId++; });
 
   restoreSavedGame();
-  initializeReportView();
-  gameReady = true;
-  updateNextQuarterButton();
+  initializeReportView().then(() => {
+    gameReady = true;
+    updateNextQuarterButton();
+  });
 </script>
 
 
